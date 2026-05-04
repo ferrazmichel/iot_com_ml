@@ -1,0 +1,138 @@
+services:
+  # ============================================================
+  # INFRAESTRUTURA - Zookeeper + Kafka
+  # ============================================================
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      KAFKA_OPTS: "-Dzookeeper.4lw.commands.whitelist=ruok,stat,srvr"
+    ports:
+      - "2181:2181"
+    healthcheck:
+      test: echo ruok | nc localhost 2181 | grep imok
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: kafka-topics --bootstrap-server localhost:9092 --list
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # ============================================================
+  # KAFKA UI - Interface web para visualizar tópicos e mensagens
+  # ============================================================
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+
+  # ============================================================
+  # ML TRAINER - Treina o modelo e salva em volume compartilhado
+  # ============================================================
+  ml-trainer:
+    build:
+      context: ./ml_trainer
+      dockerfile: Dockerfile
+    container_name: ml-trainer
+    environment:
+      MODEL_OUTPUT_DIR: /app/model
+    volumes:
+      - model-data:/app/model
+
+  # ============================================================
+  # IOT PRODUCER - Simula sensores IoT enviando dados ao Kafka
+  # ============================================================
+  iot-producer:
+    build:
+      context: ./iot_producer
+      dockerfile: Dockerfile
+    container_name: iot-producer
+    depends_on:
+      kafka:
+        condition: service_healthy
+      ml-trainer:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: iot-sensor-data
+      NUM_SENSORS: 5
+      SEND_INTERVAL_MS: 500
+      ANOMALY_RATE: "0.08"
+    restart: on-failure
+
+  # ============================================================
+  # ML CONSUMER - Consome dados e faz predições em tempo real
+  # ============================================================
+  ml-consumer:
+    build:
+      context: ./ml_consumer
+      dockerfile: Dockerfile
+    container_name: ml-consumer
+    depends_on:
+      kafka:
+        condition: service_healthy
+      ml-trainer:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: iot-sensor-data
+      KAFKA_OUTPUT_TOPIC: iot-predictions
+      KAFKA_GROUP_ID: ml-consumer-group
+      MODEL_DIR: /app/model
+    volumes:
+      - model-data:/app/model:ro
+    restart: on-failure
+
+  # ============================================================
+  # API DASHBOARD - FastAPI com dashboard de visualização
+  # ============================================================
+  api-dashboard:
+    build:
+      context: ./api_dashboard
+      dockerfile: Dockerfile
+    container_name: api-dashboard
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_OUTPUT_TOPIC: iot-predictions
+    restart: on-failure
+
+volumes:
+  model-data:
+    driver: local

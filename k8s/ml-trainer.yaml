@@ -1,0 +1,52 @@
+# ============================================================
+# PersistentVolumeClaim para o modelo ML compartilhado
+# ============================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: model-pvc
+  namespace: iot-ml
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 100Mi
+---
+# ============================================================
+# ML Trainer - Job que treina o modelo uma vez
+# ============================================================
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ml-trainer
+  namespace: iot-ml
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: ml-trainer
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: ml-trainer
+          image: iot-ml/ml-trainer:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MODEL_OUTPUT_DIR
+              value: "/app/model"
+          volumeMounts:
+            - name: model-volume
+              mountPath: /app/model
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+      volumes:
+        - name: model-volume
+          persistentVolumeClaim:
+            claimName: model-pvc

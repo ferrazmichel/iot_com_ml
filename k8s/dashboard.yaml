@@ -1,0 +1,66 @@
+# ============================================================
+# API Dashboard - Deployment + Service
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-dashboard
+  namespace: iot-ml
+  labels:
+    app: api-dashboard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: api-dashboard
+  template:
+    metadata:
+      labels:
+        app: api-dashboard
+    spec:
+      containers:
+        - name: api-dashboard
+          image: iot-ml/api-dashboard:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          env:
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: "kafka:9092"
+            - name: KAFKA_OUTPUT_TOPIC
+              value: "iot-predictions"
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "250m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-dashboard
+  namespace: iot-ml
+  labels:
+    app: api-dashboard
+spec:
+  type: NodePort
+  ports:
+    - port: 8000
+      targetPort: 8000
+      nodePort: 30080
+  selector:
+    app: api-dashboard

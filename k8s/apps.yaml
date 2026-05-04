@@ -1,0 +1,93 @@
+# ============================================================
+# IoT Producer - Deployment
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iot-producer
+  namespace: iot-ml
+  labels:
+    app: iot-producer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: iot-producer
+  template:
+    metadata:
+      labels:
+        app: iot-producer
+    spec:
+      containers:
+        - name: iot-producer
+          image: iot-ml/iot-producer:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: "kafka:9092"
+            - name: KAFKA_TOPIC
+              value: "iot-sensor-data"
+            - name: NUM_SENSORS
+              value: "5"
+            - name: SEND_INTERVAL_MS
+              value: "500"
+            - name: ANOMALY_RATE
+              value: "0.08"
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "250m"
+---
+# ============================================================
+# ML Consumer - Deployment
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-consumer
+  namespace: iot-ml
+  labels:
+    app: ml-consumer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ml-consumer
+  template:
+    metadata:
+      labels:
+        app: ml-consumer
+    spec:
+      containers:
+        - name: ml-consumer
+          image: iot-ml/ml-consumer:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: "kafka:9092"
+            - name: KAFKA_TOPIC
+              value: "iot-sensor-data"
+            - name: KAFKA_OUTPUT_TOPIC
+              value: "iot-predictions"
+            - name: KAFKA_GROUP_ID
+              value: "ml-consumer-group"
+            - name: MODEL_DIR
+              value: "/app/model"
+          volumeMounts:
+            - name: model-volume
+              mountPath: /app/model
+              readOnly: true
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+      volumes:
+        - name: model-volume
+          persistentVolumeClaim:
+            claimName: model-pvc
